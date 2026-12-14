@@ -150,7 +150,8 @@ function ensureSheetHeaders_(sheet, headers) {
       nextCol++;
     }
   });
-  sheet.setFrozenRows(1);
+  // Only write when needed, so read-only viewers of the spreadsheet can still load.
+  if (sheet.getFrozenRows() < 1) sheet.setFrozenRows(1);
 }
 
 function groupMetadataSheet_(ss) {
@@ -170,8 +171,10 @@ function metadataOrder_(metadata, subject, grade) {
 }
 
 function readGroupMetadata_() {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const sheet = groupMetadataSheet_(ss);
+  // Read without creating or modifying the tab, so loading the board never
+  // requires edit permission on the spreadsheet.
+  const sheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(GROUP_METADATA_SHEET);
+  if (!sheet) return {};
   const values = sheet.getDataRange().getValues();
   const metadata = {};
   if (values.length <= 1) return metadata;

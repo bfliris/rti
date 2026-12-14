@@ -446,10 +446,12 @@
                 })
                 .withFailureHandler((err) => {
                     showLoading(false);
-                    // A rejected getData almost always means the session is no longer valid.
                     logout();
                     const errEl = document.getElementById('login-error');
-                    errEl.textContent = 'Your session expired. Please sign in again.';
+                    const msg = (err && err.message) || String(err || '');
+                    errEl.textContent = /Not authorized/i.test(msg)
+                        ? 'Your session expired. Please sign in again.'
+                        : 'Could not load data: ' + msg;
                     errEl.classList.remove('hidden');
                 })
                 .getData(session.username, session.password);
