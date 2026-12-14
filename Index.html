@@ -5,6 +5,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
     <style>
+        body.read-only .edit-only { display: none !important; }
         .kanban-column { min-height: 60vh; transition: background-color 0.2s ease; }
         .sortable-ghost { opacity: 0.4; background-color: #cbd5e1 !important; }
         .loading-overlay { display: none; position: fixed; inset: 0; background: rgba(255,255,255,0.7); z-index: 1000; justify-content: center; align-items: center; }
@@ -158,7 +159,7 @@
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" /></svg>
                     Export
                 </button>
-                <button onclick="addGroupPrompt()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center shadow-sm">
+                <button onclick="addGroupPrompt()" class="edit-only bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center shadow-sm">
                     <span class="mr-1">+</span> New Column
                 </button>
                 <button onclick="refreshData()" class="bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 p-2 rounded-lg transition shadow-sm" title="Refresh Data">
@@ -208,7 +209,7 @@
             <div class="p-6 overflow-y-auto max-h-[80vh] space-y-5">
                 <div class="grid grid-cols-2 gap-4" id="modal-details"></div>
 
-                <div class="bg-slate-50 p-3 rounded-lg border border-slate-100">
+                <div class="edit-only bg-slate-50 p-3 rounded-lg border border-slate-100">
                     <label class="block text-[10px] text-slate-400 uppercase font-bold tracking-wider mb-1.5" id="modal-reassign-label">Reassign Group</label>
                     <select id="modal-group-select" onchange="reassignFromModal(this.value)" class="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white focus:ring-2 focus:ring-blue-500 outline-none"></select>
                 </div>
@@ -226,8 +227,8 @@
                         <h4 class="text-[11px] text-slate-500 uppercase font-bold tracking-widest">Intervention Notes</h4>
                     </div>
                     <div id="notes-list" class="space-y-2 max-h-48 overflow-y-auto mb-3"></div>
-                    <textarea id="note-input" rows="2" placeholder="Add a note for this student…" class="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none resize-none"></textarea>
-                    <button onclick="submitNote()" class="mt-2 w-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2 rounded-lg transition">Add Note</button>
+                    <textarea id="note-input" rows="2" placeholder="Add a note for this student…" class="edit-only w-full text-sm border border-slate-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none resize-none"></textarea>
+                    <button onclick="submitNote()" class="edit-only mt-2 w-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2 rounded-lg transition">Add Note</button>
                 </div>
             </div>
         </div>
@@ -285,7 +286,7 @@
 
         function restoreSession() {
             if (LOGIN_DISABLED) {
-                session = { username: '', password: '', isMaster: true, grades: [] };
+                session = { username: '', password: '', isMaster: true, grades: [], readOnly: false };
                 showLogin(false);
                 refreshData();
                 return;
@@ -340,7 +341,7 @@
                         errEl.classList.remove('hidden');
                         return;
                     }
-                    session = { username, password, isMaster: !!res.isMaster, grades: res.grades || [] };
+                    session = { username, password, isMaster: !!res.isMaster, grades: res.grades || [], readOnly: !!res.readOnly };
                     try { sessionStorage.setItem('rtiSession', JSON.stringify(session)); } catch (e) {}
                     document.getElementById('login-password').value = '';
                     showLogin(false);
@@ -357,6 +358,7 @@
 
         function logout() {
             session = null;
+            document.body.classList.remove('read-only');
             try { sessionStorage.removeItem('rtiSession'); } catch (e) {}
             students = []; groups = {}; colors = {}; columnMeta = {};
             currentGrade = null;
@@ -417,13 +419,15 @@
                 return;
             }
             const label = document.getElementById('session-user');
-            if (label) label.textContent = session.username + (session.isMaster ? ' · Master' : '');
+            if (label) label.textContent = session.username + (session.isMaster ? ' · Master' : '') + (session.readOnly ? ' · Read only' : '');
             google.script.run
                 .withSuccessHandler((data) => {
                     students = data.students || [];
                     groups = data.groups || {};
                     colors = data.colors || {};
                     columnMeta = data.columnMeta || {};
+                    session.readOnly = !!data.readOnly;
+                    applyAccessMode();
 
                     if (students.length === 0) {
                         document.getElementById('grade-nav').innerHTML = '<div class="text-slate-500 p-2 text-sm text-center">No students available for this account yet.</div>';
@@ -449,6 +453,14 @@
                     errEl.classList.remove('hidden');
                 })
                 .getData(session.username, session.password);
+        }
+
+        function isReadOnly() { return !!(session && session.readOnly); }
+
+        function applyAccessMode() {
+            document.body.classList.toggle('read-only', isReadOnly());
+            const label = document.getElementById('session-user');
+            if (label && session) label.textContent = session.username + (session.isMaster ? ' · Master' : '') + (isReadOnly() ? ' · Read only' : '');
         }
 
         function availableGrades() { return [...new Set(students.map(s => s.grade))].sort(); }
@@ -954,6 +966,7 @@
         }
 
         function addGroupPrompt() {
+            if (isReadOnly()) return;
             if (!currentGrade) { alert('Select a grade first.'); return; }
             const name = prompt(`New ${currentSubject} column for Grade ${currentGrade}:`);
             const trimmed = name && name.trim();
@@ -984,20 +997,22 @@
                     toast('Column failed', 'err');
                     alert('Failed to add: ' + err);
                 })
-                .addGroup(currentSubject, currentGrade, trimmed);
+                .addGroup(session.username, session.password, currentSubject, currentGrade, trimmed);
         }
 
         function renameGroupPrompt(oldName) {
+            if (isReadOnly()) return;
             const newName = prompt(`Rename "${oldName}" (${currentSubject}, Grade ${currentGrade}) to:`, oldName);
             if (!newName || !newName.trim() || newName === oldName) return;
             showLoading(true, 'Renaming...');
             google.script.run
                 .withSuccessHandler(() => refreshData())
                 .withFailureHandler((err) => { alert('Failed to rename: ' + err); showLoading(false); })
-                .renameGroup(currentSubject, currentGrade, oldName, newName.trim());
+                .renameGroup(session.username, session.password, currentSubject, currentGrade, oldName, newName.trim());
         }
 
         function setGroupColor(groupName, color) {
+            if (isReadOnly()) return;
             if (!colors[currentSubject]) colors[currentSubject] = {};
             if (!colors[currentSubject][currentGrade]) colors[currentSubject][currentGrade] = {};
             colors[currentSubject][currentGrade][groupName] = color;
@@ -1005,10 +1020,11 @@
             if (!inAppsScript()) return;
             google.script.run
                 .withFailureHandler((err) => alert('Failed to save color: ' + err))
-                .setGroupColor(currentSubject, currentGrade, groupName, color);
+                .setGroupColor(session.username, session.password, currentSubject, currentGrade, groupName, color);
         }
 
         function setGroupMetadataFromInput(input) {
+            if (isReadOnly()) return;
             const column = input.closest('.column-card').querySelector('.kanban-column');
             const groupName = column.dataset.group;
             const field = input.dataset.metaField;
@@ -1023,7 +1039,7 @@
                     toast('Column details failed', 'err');
                     alert('Failed to save column details: ' + err);
                 })
-                .setGroupMetadata(currentSubject, currentGrade, groupName, { [field]: value });
+                .setGroupMetadata(session.username, session.password, currentSubject, currentGrade, groupName, { [field]: value });
         }
 
         function resetSortables() {
@@ -1048,6 +1064,7 @@
         }
 
         function deleteGroupPrompt(groupName) {
+            if (isReadOnly()) return;
             if (!currentGrade || groupName === 'Unassigned') return;
             if (paneGroup === groupName) closeColumnPane();
             const moved = students.filter(s => s.grade === currentGrade && s[currentSubject].group === groupName);
@@ -1078,7 +1095,7 @@
                     toast('Column deleted', 'ok');
                 })
                 .withFailureHandler((err) => { toast('Delete failed — reloading', 'err'); refreshData(); })
-                .deleteGroup(currentSubject, currentGrade, groupName);
+                .deleteGroup(session.username, session.password, currentSubject, currentGrade, groupName);
         }
 
         function boardBarKey() {
@@ -1140,28 +1157,28 @@
                 const colDiv = document.createElement('div');
                 colDiv.className = `relative flex-shrink-0 w-80 rounded-2xl border flex flex-col shadow-sm max-h-full transition-colors duration-300 ${theme.bg} ${theme.border} column-card`;
                 colDiv.innerHTML = `
-                    ${group !== 'Unassigned' ? `<button type="button" data-group="${groupAttr}" onclick="event.stopPropagation(); deleteGroupFromButton(this)" title="Delete column" class="absolute top-1.5 right-1.5 z-10 h-5 w-5 flex items-center justify-center rounded-full bg-white/90 text-slate-400 border border-slate-200 shadow-sm hover:bg-red-500 hover:text-white hover:border-red-500 transition">
+                    ${group !== 'Unassigned' ? `<button type="button" data-group="${groupAttr}" onclick="event.stopPropagation(); deleteGroupFromButton(this)" title="Delete column" class="edit-only absolute top-1.5 right-1.5 z-10 h-5 w-5 flex items-center justify-center rounded-full bg-white/90 text-slate-400 border border-slate-200 shadow-sm hover:bg-red-500 hover:text-white hover:border-red-500 transition">
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
                     </button>` : ''}
-                    <div class="px-2.5 py-1.5 flex flex-col border-b border-slate-200/50 rounded-t-2xl transition-colors hover:bg-white/60 ${theme.headerBg} column-drag-handle cursor-grab active:cursor-grabbing">
+                    <div class="px-2.5 py-1.5 flex flex-col border-b border-slate-200/50 rounded-t-2xl transition-colors hover:bg-white/60 ${theme.headerBg} column-drag-handle ${isReadOnly() ? '' : 'cursor-grab active:cursor-grabbing'}">
                         <div class="flex justify-between items-center gap-2 ${group !== 'Unassigned' ? 'pr-6' : ''}">
                             <h2 class="font-bold uppercase text-[10px] tracking-widest flex items-center gap-1.5 min-w-0 ${theme.text}">
                                 <button type="button" data-group="${groupAttr}" onclick="event.stopPropagation(); openColumnPaneFromButton(this)" title="Expand column" class="truncate text-left hover:underline min-w-0">${escapedGroup}</button>
-                                ${group !== 'Unassigned' ? `<button type="button" data-group="${groupAttr}" onclick="event.stopPropagation(); renameGroupFromButton(this)" title="Rename" class="opacity-60 hover:opacity-100 transition-opacity shrink-0">
+                                ${group !== 'Unassigned' ? `<button type="button" data-group="${groupAttr}" onclick="event.stopPropagation(); renameGroupFromButton(this)" title="Rename" class="edit-only opacity-60 hover:opacity-100 transition-opacity shrink-0">
                                     <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" viewBox="0 0 20 20" fill="currentColor"><path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" /></svg>
                                 </button>` : ''}
                             </h2>
                             <div class="flex items-center gap-1.5 shrink-0">
-                                <div class="flex space-x-1">
+                                <div class="edit-only flex space-x-1">
                                     ${COLOR_KEYS.map(c => `<button type="button" data-group="${groupAttr}" onclick="event.stopPropagation(); setGroupColorFromButton(this, '${c}')" class="w-3 h-3 rounded-full ${SWATCH[c]} border hover:scale-110 shadow-sm" title="${c}"></button>`).join('')}
                                 </div>
                                 <span class="bg-white px-1.5 py-0.5 rounded-full text-[10px] font-black border shadow-sm border-slate-200 ${theme.text}">${inColumn.length}</span>
                             </div>
                         </div>
                         <div class="mt-1 grid grid-cols-3 gap-1">
-                            <input type="text" data-print-label="Location" data-meta-field="location" value="${escapeAttr(meta.location || '')}" onchange="setGroupMetadataFromInput(this)" placeholder="Location" class="min-w-0 text-[9px] bg-white/50 border border-transparent hover:border-slate-300 focus:bg-white focus:border-blue-400 rounded px-1 py-0.5 outline-none transition-colors ${theme.text}" />
-                            <input type="text" data-print-label="Skill" data-meta-field="skill" value="${escapeAttr(meta.skill || '')}" onchange="setGroupMetadataFromInput(this)" placeholder="Skill" class="min-w-0 text-[9px] bg-white/50 border border-transparent hover:border-slate-300 focus:bg-white focus:border-blue-400 rounded px-1 py-0.5 outline-none transition-colors ${theme.text}" />
-                            <input type="text" data-print-label="Curriculum" data-meta-field="curriculum" value="${escapeAttr(meta.curriculum || '')}" onchange="setGroupMetadataFromInput(this)" placeholder="Curriculum" class="min-w-0 text-[9px] bg-white/50 border border-transparent hover:border-slate-300 focus:bg-white focus:border-blue-400 rounded px-1 py-0.5 outline-none transition-colors ${theme.text}" />
+                            <input type="text" data-print-label="Location" data-meta-field="location" value="${escapeAttr(meta.location || '')}" ${isReadOnly() ? 'readonly' : ''} onchange="setGroupMetadataFromInput(this)" placeholder="Location" class="min-w-0 text-[9px] bg-white/50 border border-transparent hover:border-slate-300 focus:bg-white focus:border-blue-400 rounded px-1 py-0.5 outline-none transition-colors ${theme.text}" />
+                            <input type="text" data-print-label="Skill" data-meta-field="skill" value="${escapeAttr(meta.skill || '')}" ${isReadOnly() ? 'readonly' : ''} onchange="setGroupMetadataFromInput(this)" placeholder="Skill" class="min-w-0 text-[9px] bg-white/50 border border-transparent hover:border-slate-300 focus:bg-white focus:border-blue-400 rounded px-1 py-0.5 outline-none transition-colors ${theme.text}" />
+                            <input type="text" data-print-label="Curriculum" data-meta-field="curriculum" value="${escapeAttr(meta.curriculum || '')}" ${isReadOnly() ? 'readonly' : ''} onchange="setGroupMetadataFromInput(this)" placeholder="Curriculum" class="min-w-0 text-[9px] bg-white/50 border border-transparent hover:border-slate-300 focus:bg-white focus:border-blue-400 rounded px-1 py-0.5 outline-none transition-colors ${theme.text}" />
                         </div>
                     </div>
                     <div data-group="${groupAttr}" class="kanban-column p-3 space-y-3 flex-grow overflow-y-auto min-h-[100px]">
@@ -1174,6 +1191,7 @@
             board.querySelectorAll('.kanban-column').forEach(column => {
                 cardSortables.push(new Sortable(column, {
                     group: 'rti-students',
+                    disabled: isReadOnly(),
                     animation: 200,
                     ghostClass: 'sortable-ghost',
                     draggable: '.student-card',
@@ -1190,6 +1208,7 @@
             columnSortable = new Sortable(board, {
                 animation: 200,
                 draggable: '.column-card',
+                disabled: isReadOnly(),
                 handle: '.column-drag-handle',
                 ghostClass: 'sortable-ghost',
                 filter: 'input, button, textarea, select',
@@ -1199,6 +1218,7 @@
         }
 
         function saveColumnOrder() {
+            if (isReadOnly()) return;
             ensureBoardState();
             const orderedGroups = Array.from(document.querySelectorAll('#board .kanban-column'))
                 .map(column => column.dataset.group)
@@ -1216,7 +1236,7 @@
                     toast('Column order failed — reloading', 'err');
                     refreshData();
                 })
-                .updateGroupOrder(currentSubject, currentGrade, orderedGroups);
+                .updateGroupOrder(session.username, session.password, currentSubject, currentGrade, orderedGroups);
         }
 
         function renderCards(list) {
@@ -1544,6 +1564,7 @@
         }
 
         function submitNote() {
+            if (isReadOnly()) return;
             const text = document.getElementById('note-input').value.trim();
             if (!text || !activeStudentId) return;
             const s = students.find(x => x.id === activeStudentId);
@@ -1552,7 +1573,7 @@
             google.script.run
                 .withSuccessHandler(() => { toast('Note added', 'ok'); loadNotes(activeStudentId); })
                 .withFailureHandler((err) => { toast('Note failed', 'err'); alert('Failed: ' + err); })
-                .addNote(activeStudentId, s.name, s.grade, currentSubject, text);
+                .addNote(session.username, session.password, activeStudentId, s.name, s.grade, currentSubject, text);
         }
 
         function reassignFromModal(group) {
@@ -1561,6 +1582,7 @@
         }
 
         function saveMove(id, group) {
+            if (isReadOnly()) return;
             const s = students.find(x => x.id == id);
             if (s) s[currentSubject].group = group;
             renderBoard();
@@ -1576,7 +1598,7 @@
                     }
                 })
                 .withFailureHandler(() => { toast('Save failed — reloading', 'err'); refreshData(); })
-                .updateStudentGroup(id, currentSubject, group);
+                .updateStudentGroup(session.username, session.password, id, currentSubject, group);
         }
 
         function escapeHtml(str) {

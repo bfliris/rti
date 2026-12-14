@@ -22,7 +22,10 @@ const SUBJECTS       = ['ELA', 'Math'];
 // Grade Level is "Master" (any case) grants access to every grade; any other
 // value grants access to just that one grade. Admins manage credentials by
 // editing this tab directly — no code changes required.
-const USERS_HEADERS = ['Grade Level', 'Username', 'Password'];
+const USERS_HEADERS = ['Grade Level', 'Username', 'Password', 'Access'];
+// Optional "Access" column on the Users tab: "Read" = view only, "Full" = can
+// edit. A blank cell (or no Access column at all) is treated as "Full".
+const READ_ACCESS = 'Read';
 const MASTER_GRADE  = 'Master';
 
 // Expected header names in the Students sheet. Group and scale columns are
@@ -399,7 +402,7 @@ function usersSheet_(ss) {
 const LOGIN_DISABLED = false;
 
 function authorizedGrades_(username, password) {
-  if (LOGIN_DISABLED) return { isMaster: true, grades: [] };
+  if (LOGIN_DISABLED) return { isMaster: true, grades: [], readOnly: false };
 
   const user = str_(username);
   const pass = str_(password);
@@ -411,22 +414,25 @@ function authorizedGrades_(username, password) {
   if (values.length <= 1) return null;
 
   const col = headerMap_(values[0]);
-  const gCol = col['Grade Level'], uCol = col['Username'], pCol = col['Password'];
+  const gCol = col['Grade Level'], uCol = col['Username'], pCol = col['Password'], aCol = col['Access'];
   if (gCol === undefined || uCol === undefined || pCol === undefined) return null;
 
   let isMaster = false;
   let matched = false;
+  let canEdit = false;
   const grades = [];
   for (let i = 1; i < values.length; i++) {
     if (str_(values[i][uCol]) === user && str_(values[i][pCol]) === pass) {
       matched = true;
+      const access = aCol === undefined ? '' : str_(values[i][aCol]);
+      if (access.toLowerCase() !== READ_ACCESS.toLowerCase()) canEdit = true;
       const level = str_(values[i][gCol]);
       if (level.toLowerCase() === MASTER_GRADE.toLowerCase()) isMaster = true;
       else if (level) pushUnique_(grades, level);
     }
   }
   if (!matched) return null;
-  return { isMaster: isMaster, grades: grades };
+  return { isMaster: isMaster, grades: grades, readOnly: !canEdit };
 }
 
 /**
@@ -434,6 +440,18 @@ function authorizedGrades_(username, password) {
  * show the login screen, then reveal only the grade levels this user may view.
  * Never returns the stored password back to the client.
  */
+/**
+ * Throws unless the credentials are valid AND the account has Full access.
+ * Every function that changes the spreadsheet calls this first, so read-only
+ * users can't save changes even if they get around the UI.
+ */
+function requireEdit_(username, password) {
+  const auth = authorizedGrades_(username, password);
+  if (!auth) throw new Error('Not authorized. Please sign in again.');
+  if (auth.readOnly) throw new Error('This account has read-only access.');
+  return auth;
+}
+
 function authenticate(username, password) {
   if (!str_(username) || !str_(password)) {
     return { success: false, error: 'Enter a username and password.' };
@@ -456,7 +474,7 @@ function authenticate(username, password) {
   if (!auth.isMaster && auth.grades.length === 0) {
     return { success: false, error: 'This account has no grade levels assigned.' };
   }
-  return { success: true, isMaster: auth.isMaster, grades: auth.grades };
+  return { success: true, isMaster: auth.isMaster, grades: auth.grades, readOnly: auth.readOnly };
 }
 
 
@@ -480,7 +498,7 @@ function getData(username, password) {
   const values = sheet.getDataRange().getValues();
 
   if (values.length <= 1) {
-    return { students: [], groups: {}, colors: {}, columnMeta: {} };
+    return { students: [], groups: {}, colors: {}, columnMeta: {}, readOnly: auth.readOnly };
   }
 
   const col = headerMap_(values.shift());
@@ -523,13 +541,14 @@ function getData(username, password) {
   const colors = colorsFromMetadata_(groupMetadata);
   const columnMeta = columnMetaFromMetadata_(groupMetadata);
 
-  return { students, groups, colors, columnMeta };
+  return { students, groups, colors, columnMeta, readOnly: auth.readOnly };
 }
 
 
 /* ─────────────────────────── Move a student ────────────────────────────── */
 
-function updateStudentGroup(studentId, subject, newGroup) {
+function updateStudentGroup(username, password, studentId, subject, newGroup) {
+  requireEdit_(username, password);
   if (SUBJECTS.indexOf(subject) === -1) throw new Error('Unknown subject: ' + subject);
 
   const sheet  = studentSheet_();
@@ -570,7 +589,8 @@ function updateStudentGroup(studentId, subject, newGroup) {
 
 /* ─────────────────────── Manage board columns ──────────────────────────── */
 
-function addGroup(subject, grade, groupName) {
+function addGroup(username, password, subject, grade, groupName) {
+  requireEdit_(username, password);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -591,7 +611,8 @@ function addGroup(subject, grade, groupName) {
   }
 }
 
-function renameGroup(subject, grade, oldName, newName) {
+function renameGroup(username, password, subject, grade, oldName, newName) {
+  requireEdit_(username, password);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -629,7 +650,8 @@ function renameGroup(subject, grade, oldName, newName) {
   }
 }
 
-function deleteGroup(subject, grade, groupName) {
+function deleteGroup(username, password, subject, grade, groupName) {
+  requireEdit_(username, password);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -676,7 +698,8 @@ function deleteGroup(subject, grade, groupName) {
   }
 }
 
-function setGroupColor(subject, grade, groupName, color) {
+function setGroupColor(username, password, subject, grade, groupName, color) {
+  requireEdit_(username, password);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -687,7 +710,8 @@ function setGroupColor(subject, grade, groupName, color) {
   }
 }
 
-function setGroupMetadata(subject, grade, groupName, metadata) {
+function setGroupMetadata(username, password, subject, grade, groupName, metadata) {
+  requireEdit_(username, password);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -719,7 +743,8 @@ function setGroupMetadata(subject, grade, groupName, metadata) {
   }
 }
 
-function updateGroupOrder(subject, grade, orderedGroups) {
+function updateGroupOrder(username, password, subject, grade, orderedGroups) {
+  requireEdit_(username, password);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -769,7 +794,8 @@ function getNotes(studentId) {
     .reverse(); // newest first
 }
 
-function addNote(studentId, studentName, grade, subject, note) {
+function addNote(username, password, studentId, studentName, grade, subject, note) {
+  requireEdit_(username, password);
   if (!str_(note)) return { success: false, error: 'Note is empty' };
 
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
